@@ -220,3 +220,131 @@ func (s *stream) add(pg *page) {
 		s.packets = append(s.packets, pk)
 	}
 }
+
+type pageWriter struct {
+	serial  uint32
+	pageno  uint32
+	bos     bool
+	eos     bool
+	lacing  []uint16
+	granule []int64
+	body    []byte
+	page    []byte
+}
+
+func (p *pageWriter) packetIn(data []byte, granule int64, eos bool) {
+	n := len(data)/255 + 1
+
+	p.body = append(p.body, data...)
+
+	for range n - 1 {
+		p.lacing = append(p.lacing, 255)
+		p.granule = append(p.granule, -1)
+	}
+
+	p.lacing = append(p.lacing, uint16(len(data)%255))
+	p.granule = append(p.granule, granule)
+	p.lacing[len(p.lacing)-n] |= 0x100
+
+	if eos {
+		p.eos = true
+	}
+}
+
+func (p *pageWriter) pageOut() []byte {
+	return p.out(p.eos && len(p.lacing) > 0 || len(p.lacing) > 0 && !p.bos)
+}
+
+func (p *pageWriter) flush() []byte {
+	return p.out(true)
+}
+
+func (p *pageWriter) out(force bool) []byte {
+	maxvals := min(len(p.lacing), 255)
+	if maxvals == 0 {
+		return nil
+	}
+
+	vals := 0
+	granule := int64(-1)
+
+	if !p.bos {
+		granule = 0
+
+		for ; vals < maxvals; vals++ {
+			if p.lacing[vals]&0xff < 255 {
+				vals++
+
+				break
+			}
+		}
+	} else {
+		acc, done, justDone := 0, 0, 0
+
+		for ; vals < maxvals; vals++ {
+			if acc > 4096 && justDone >= 4 {
+				force = true
+
+				break
+			}
+
+			acc += int(p.lacing[vals] & 0xff)
+
+			if p.lacing[vals]&0xff < 255 {
+				granule = p.granule[vals]
+				done++
+				justDone = done
+			} else {
+				justDone = 0
+			}
+		}
+
+		if vals == 255 {
+			force = true
+		}
+	}
+
+	if !force {
+		return nil
+	}
+
+	var flags byte
+
+	if p.lacing[0]&0x100 == 0 {
+		flags |= 1
+	}
+
+	if !p.bos {
+		flags |= 2
+	}
+
+	if p.eos && len(p.lacing) == vals {
+		flags |= 4
+	}
+
+	p.bos = true
+
+	h := append(p.page[:0], 'O', 'g', 'g', 'S', 0, flags)
+	h = binary.LittleEndian.AppendUint64(h, uint64(granule))
+	h = binary.LittleEndian.AppendUint32(h, p.serial)
+	h = binary.LittleEndian.AppendUint32(h, p.pageno)
+	h = append(h, 0, 0, 0, 0, byte(vals))
+	p.pageno++
+
+	bytes := 0
+
+	for _, l := range p.lacing[:vals] {
+		h = append(h, byte(l))
+		bytes += int(l & 0xff)
+	}
+
+	h = append(h, p.body[:bytes]...)
+	binary.LittleEndian.PutUint32(h[22:], crc32(0, h))
+
+	p.body = p.body[:copy(p.body, p.body[bytes:])]
+	p.lacing = p.lacing[:copy(p.lacing, p.lacing[vals:])]
+	p.granule = p.granule[:copy(p.granule, p.granule[vals:])]
+	p.page = h
+
+	return h
+}

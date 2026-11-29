@@ -49,7 +49,6 @@ type Reader struct {
 	gpos    int64
 	skipTo  int64
 	pageBuf page
-	done    bool
 	err     error
 }
 

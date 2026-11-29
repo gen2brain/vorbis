@@ -265,8 +265,8 @@ func (m *mdct) bitreverse(x []float32) {
 
 		w1 -= 4
 
-		r0 = (x[x0+1] + x[x1+1]) * .5
-		r1 = (x[x0] - x[x1]) * .5
+		r0 = float32((x[x0+1] + x[x1+1]) * .5)
+		r1 = float32((x[x0] - x[x1]) * .5)
 
 		x[w0] = r0 + r2
 		x[w1+2] = r0 - r2
@@ -281,8 +281,8 @@ func (m *mdct) bitreverse(x []float32) {
 		r2 = float32(r1*t[ti+2]) + float32(r0*t[ti+3])
 		r3 = float32(r1*t[ti+3]) - float32(r0*t[ti+2])
 
-		r0 = (x[x0+1] + x[x1+1]) * .5
-		r1 = (x[x0] - x[x1]) * .5
+		r0 = float32((x[x0+1] + x[x1+1]) * .5)
+		r1 = float32((x[x0] - x[x1]) * .5)
 
 		x[w0+2] = r0 + r2
 		x[w1] = r0 - r2
@@ -410,5 +410,69 @@ func (m *mdct) backward(in, out []float32) {
 		if ox1 <= ox2 {
 			break
 		}
+	}
+}
+
+func (m *mdct) forward(in, out, w []float32) {
+	n := m.n
+	n2 := n >> 1
+	n4 := n >> 2
+	n8 := n >> 3
+	t := m.trig
+	w = w[:n]
+	w2 := w[n2:]
+
+	x0 := n2 + n4
+	x1 := x0 + 1
+	ti := n2
+	i := 0
+
+	for ; i < n8; i += 2 {
+		x0 -= 4
+		ti -= 2
+		r0 := in[x0+2] + in[x1]
+		r1 := in[x0] + in[x1+2]
+		w2[i] = float32(r1*t[ti+1]) + float32(r0*t[ti])
+		w2[i+1] = float32(r1*t[ti]) - float32(r0*t[ti+1])
+		x1 += 4
+	}
+
+	x1 = 1
+
+	for ; i < n2-n8; i += 2 {
+		ti -= 2
+		x0 -= 4
+		r0 := in[x0+2] - in[x1]
+		r1 := in[x0] - in[x1+2]
+		w2[i] = float32(r1*t[ti+1]) + float32(r0*t[ti])
+		w2[i+1] = float32(r1*t[ti]) - float32(r0*t[ti+1])
+		x1 += 4
+	}
+
+	x0 = n
+
+	for ; i < n2; i += 2 {
+		ti -= 2
+		x0 -= 4
+		r0 := -in[x0+2] - in[x1]
+		r1 := -in[x0] - in[x1+2]
+		w2[i] = float32(r1*t[ti+1]) + float32(r0*t[ti])
+		w2[i+1] = float32(r1*t[ti]) - float32(r0*t[ti+1])
+		x1 += 4
+	}
+
+	m.butterflies(w[n2:], n2)
+	m.bitreverse(w)
+
+	ti = n2
+	x0 = n2
+	wi := 0
+
+	for i := 0; i < n4; i++ {
+		x0--
+		out[i] = (float32(w[wi]*t[ti]) + float32(w[wi+1]*t[ti+1])) * m.scale
+		out[x0] = (float32(w[wi]*t[ti+1]) - float32(w[wi+1]*t[ti])) * m.scale
+		wi += 2
+		ti += 2
 	}
 }
