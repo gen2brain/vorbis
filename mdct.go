@@ -1,0 +1,414 @@
+package vorbis
+
+import "math"
+
+const (
+	cPI3_8 = float32(.38268343236508977175)
+	cPI2_8 = float32(.70710678118654752441)
+	cPI1_8 = float32(.92387953251128675613)
+)
+
+type mdct struct {
+	n      int
+	log2n  int
+	trig   []float32
+	bitrev []int
+	scale  float32
+}
+
+func newMDCT(n int) *mdct {
+	m := &mdct{n: n, trig: make([]float32, n+n/4), bitrev: make([]int, n/4)}
+	n2 := n >> 1
+	m.log2n = int(math.RoundToEven(math.Log(float64(float32(n))) / math.Log(float64(float32(2)))))
+	t := m.trig
+
+	for i := 0; i < n/4; i++ {
+		t[i*2] = float32(math.Cos((math.Pi / float64(n)) * float64(4*i)))
+		t[i*2+1] = float32(-math.Sin((math.Pi / float64(n)) * float64(4*i)))
+		t[n2+i*2] = float32(math.Cos((math.Pi / float64(2*n)) * float64(2*i+1)))
+		t[n2+i*2+1] = float32(math.Sin((math.Pi / float64(2*n)) * float64(2*i+1)))
+	}
+
+	for i := 0; i < n/8; i++ {
+		t[n+i*2] = float32(math.Cos((math.Pi/float64(n))*float64(4*i+2)) * .5)
+		t[n+i*2+1] = float32(-math.Sin((math.Pi/float64(n))*float64(4*i+2)) * .5)
+	}
+
+	mask := (1 << (m.log2n - 1)) - 1
+	msb := 1 << (m.log2n - 2)
+
+	for i := 0; i < n/8; i++ {
+		acc := 0
+		for j := 0; msb>>j != 0; j++ {
+			if (msb>>j)&i != 0 {
+				acc |= 1 << j
+			}
+		}
+
+		m.bitrev[i*2] = ((^acc) & mask) - 1
+		m.bitrev[i*2+1] = acc
+	}
+
+	m.scale = float32(4) / float32(n)
+
+	return m
+}
+
+func butterfly8(x []float32) {
+	r0 := x[6] + x[2]
+	r1 := x[6] - x[2]
+	r2 := x[4] + x[0]
+	r3 := x[4] - x[0]
+
+	x[6] = r0 + r2
+	x[4] = r0 - r2
+
+	r0 = x[5] - x[1]
+	r2 = x[7] - x[3]
+	x[0] = r1 + r0
+	x[2] = r1 - r0
+
+	r0 = x[5] + x[1]
+	r1 = x[7] + x[3]
+	x[3] = r2 + r3
+	x[1] = r2 - r3
+	x[7] = r1 + r0
+	x[5] = r1 - r0
+}
+
+func butterfly16(x []float32) {
+	r0 := x[1] - x[9]
+	r1 := x[0] - x[8]
+
+	x[8] += x[0]
+	x[9] += x[1]
+	x[0] = (r0 + r1) * cPI2_8
+	x[1] = (r0 - r1) * cPI2_8
+
+	r0 = x[3] - x[11]
+	r1 = x[10] - x[2]
+	x[10] += x[2]
+	x[11] += x[3]
+	x[2] = r0
+	x[3] = r1
+
+	r0 = x[12] - x[4]
+	r1 = x[13] - x[5]
+	x[12] += x[4]
+	x[13] += x[5]
+	x[4] = (r0 - r1) * cPI2_8
+	x[5] = (r0 + r1) * cPI2_8
+
+	r0 = x[14] - x[6]
+	r1 = x[15] - x[7]
+	x[14] += x[6]
+	x[15] += x[7]
+	x[6] = r0
+	x[7] = r1
+
+	butterfly8(x)
+	butterfly8(x[8:])
+}
+
+func butterfly32(x []float32) {
+	r0 := x[30] - x[14]
+	r1 := x[31] - x[15]
+
+	x[30] += x[14]
+	x[31] += x[15]
+	x[14] = r0
+	x[15] = r1
+
+	r0 = x[28] - x[12]
+	r1 = x[29] - x[13]
+	x[28] += x[12]
+	x[29] += x[13]
+	x[12] = float32(r0*cPI1_8) - float32(r1*cPI3_8)
+	x[13] = float32(r0*cPI3_8) + float32(r1*cPI1_8)
+
+	r0 = x[26] - x[10]
+	r1 = x[27] - x[11]
+	x[26] += x[10]
+	x[27] += x[11]
+	x[10] = (r0 - r1) * cPI2_8
+	x[11] = (r0 + r1) * cPI2_8
+
+	r0 = x[24] - x[8]
+	r1 = x[25] - x[9]
+	x[24] += x[8]
+	x[25] += x[9]
+	x[8] = float32(r0*cPI3_8) - float32(r1*cPI1_8)
+	x[9] = float32(r1*cPI3_8) + float32(r0*cPI1_8)
+
+	r0 = x[22] - x[6]
+	r1 = x[7] - x[23]
+	x[22] += x[6]
+	x[23] += x[7]
+	x[6] = r1
+	x[7] = r0
+
+	r0 = x[4] - x[20]
+	r1 = x[5] - x[21]
+	x[20] += x[4]
+	x[21] += x[5]
+	x[4] = float32(r1*cPI1_8) + float32(r0*cPI3_8)
+	x[5] = float32(r1*cPI3_8) - float32(r0*cPI1_8)
+
+	r0 = x[2] - x[18]
+	r1 = x[3] - x[19]
+	x[18] += x[2]
+	x[19] += x[3]
+	x[2] = (r1 + r0) * cPI2_8
+	x[3] = (r1 - r0) * cPI2_8
+
+	r0 = x[0] - x[16]
+	r1 = x[1] - x[17]
+	x[16] += x[0]
+	x[17] += x[1]
+	x[0] = float32(r1*cPI3_8) + float32(r0*cPI1_8)
+	x[1] = float32(r1*cPI1_8) - float32(r0*cPI3_8)
+
+	butterfly16(x)
+	butterfly16(x[16:])
+}
+
+func butterflyStep(x1, x2 []float32, t0, t1 float32) {
+	r0 := x1[0] - x2[0]
+	r1 := x1[1] - x2[1]
+	x1[0] += x2[0]
+	x1[1] += x2[1]
+	x2[0] = float32(r1*t1) + float32(r0*t0)
+	x2[1] = float32(r1*t0) - float32(r0*t1)
+}
+
+func butterflyFirst(t, x []float32, points int) {
+	x1 := points - 8
+	x2 := (points >> 1) - 8
+
+	for ti := 0; ; ti += 16 {
+		butterflyStep(x[x1+6:], x[x2+6:], t[ti+0], t[ti+1])
+		butterflyStep(x[x1+4:], x[x2+4:], t[ti+4], t[ti+5])
+		butterflyStep(x[x1+2:], x[x2+2:], t[ti+8], t[ti+9])
+		butterflyStep(x[x1:], x[x2:], t[ti+12], t[ti+13])
+
+		x1 -= 8
+		x2 -= 8
+
+		if x2 < 0 {
+			return
+		}
+	}
+}
+
+func butterflyGeneric(t, x []float32, points, trigint int) {
+	x1 := points - 8
+	x2 := (points >> 1) - 8
+	ti := 0
+
+	for {
+		butterflyStep(x[x1+6:], x[x2+6:], t[ti], t[ti+1])
+		ti += trigint
+		butterflyStep(x[x1+4:], x[x2+4:], t[ti], t[ti+1])
+		ti += trigint
+		butterflyStep(x[x1+2:], x[x2+2:], t[ti], t[ti+1])
+		ti += trigint
+		butterflyStep(x[x1:], x[x2:], t[ti], t[ti+1])
+		ti += trigint
+
+		x1 -= 8
+		x2 -= 8
+
+		if x2 < 0 {
+			return
+		}
+	}
+}
+
+func (m *mdct) butterflies(x []float32, points int) {
+	stages := m.log2n - 5
+
+	if stages--; stages > 0 {
+		butterflyFirst(m.trig, x, points)
+	}
+
+	for i := 1; ; i++ {
+		if stages--; stages <= 0 {
+			break
+		}
+
+		for j := 0; j < 1<<i; j++ {
+			butterflyGeneric(m.trig, x[(points>>i)*j:], points>>i, 4<<i)
+		}
+	}
+
+	for j := 0; j < points; j += 32 {
+		butterfly32(x[j:])
+	}
+}
+
+func (m *mdct) bitreverse(x []float32) {
+	n := m.n
+	bit := m.bitrev
+	w0 := 0
+	w1 := n >> 1
+	xo := n >> 1
+	t := m.trig[n:]
+
+	for b, ti := 0, 0; ; b, ti = b+4, ti+4 {
+		x0 := xo + bit[b]
+		x1 := xo + bit[b+1]
+
+		r0 := x[x0+1] - x[x1+1]
+		r1 := x[x0] + x[x1]
+		r2 := float32(r1*t[ti]) + float32(r0*t[ti+1])
+		r3 := float32(r1*t[ti+1]) - float32(r0*t[ti])
+
+		w1 -= 4
+
+		r0 = (x[x0+1] + x[x1+1]) * .5
+		r1 = (x[x0] - x[x1]) * .5
+
+		x[w0] = r0 + r2
+		x[w1+2] = r0 - r2
+		x[w0+1] = r1 + r3
+		x[w1+3] = r3 - r1
+
+		x0 = xo + bit[b+2]
+		x1 = xo + bit[b+3]
+
+		r0 = x[x0+1] - x[x1+1]
+		r1 = x[x0] + x[x1]
+		r2 = float32(r1*t[ti+2]) + float32(r0*t[ti+3])
+		r3 = float32(r1*t[ti+3]) - float32(r0*t[ti+2])
+
+		r0 = (x[x0+1] + x[x1+1]) * .5
+		r1 = (x[x0] - x[x1]) * .5
+
+		x[w0+2] = r0 + r2
+		x[w1] = r0 - r2
+		x[w0+3] = r1 + r3
+		x[w1+1] = r3 - r1
+
+		w0 += 4
+
+		if w0 >= w1 {
+			return
+		}
+	}
+}
+
+func (m *mdct) backward(in, out []float32) {
+	n := m.n
+	n2 := n >> 1
+	n4 := n >> 2
+	t := m.trig
+
+	ix := n2 - 7
+	ox := n2 + n4
+	ti := n4
+
+	for {
+		ox -= 4
+		out[ox] = float32(-in[ix+2]*t[ti+3]) - float32(in[ix]*t[ti+2])
+		out[ox+1] = float32(in[ix]*t[ti+3]) - float32(in[ix+2]*t[ti+2])
+		out[ox+2] = float32(-in[ix+6]*t[ti+1]) - float32(in[ix+4]*t[ti])
+		out[ox+3] = float32(in[ix+4]*t[ti+1]) - float32(in[ix+6]*t[ti])
+		ix -= 8
+		ti += 4
+
+		if ix < 0 {
+			break
+		}
+	}
+
+	ix = n2 - 8
+	ox = n2 + n4
+	ti = n4
+
+	for {
+		ti -= 4
+		out[ox] = float32(in[ix+4]*t[ti+3]) + float32(in[ix+6]*t[ti+2])
+		out[ox+1] = float32(in[ix+4]*t[ti+2]) - float32(in[ix+6]*t[ti+3])
+		out[ox+2] = float32(in[ix]*t[ti+1]) + float32(in[ix+2]*t[ti])
+		out[ox+3] = float32(in[ix]*t[ti]) - float32(in[ix+2]*t[ti+1])
+		ix -= 8
+		ox += 4
+
+		if ix < 0 {
+			break
+		}
+	}
+
+	m.butterflies(out[n2:], n2)
+	m.bitreverse(out)
+
+	ox1 := n2 + n4
+	ox2 := n2 + n4
+	ix = 0
+	ti = n2
+
+	for {
+		ox1 -= 4
+
+		out[ox1+3] = float32(out[ix]*t[ti+1]) - float32(out[ix+1]*t[ti])
+		out[ox2] = -(float32(out[ix]*t[ti]) + float32(out[ix+1]*t[ti+1]))
+
+		out[ox1+2] = float32(out[ix+2]*t[ti+3]) - float32(out[ix+3]*t[ti+2])
+		out[ox2+1] = -(float32(out[ix+2]*t[ti+2]) + float32(out[ix+3]*t[ti+3]))
+
+		out[ox1+1] = float32(out[ix+4]*t[ti+5]) - float32(out[ix+5]*t[ti+4])
+		out[ox2+2] = -(float32(out[ix+4]*t[ti+4]) + float32(out[ix+5]*t[ti+5]))
+
+		out[ox1] = float32(out[ix+6]*t[ti+7]) - float32(out[ix+7]*t[ti+6])
+		out[ox2+3] = -(float32(out[ix+6]*t[ti+6]) + float32(out[ix+7]*t[ti+7]))
+
+		ox2 += 4
+		ix += 8
+		ti += 8
+
+		if ix >= ox1 {
+			break
+		}
+	}
+
+	ix = n2 + n4
+	ox1 = n4
+	ox2 = ox1
+
+	for {
+		ox1 -= 4
+		ix -= 4
+
+		out[ox1+3] = out[ix+3]
+		out[ox2] = -out[ix+3]
+		out[ox1+2] = out[ix+2]
+		out[ox2+1] = -out[ix+2]
+		out[ox1+1] = out[ix+1]
+		out[ox2+2] = -out[ix+1]
+		out[ox1] = out[ix]
+		out[ox2+3] = -out[ix]
+
+		ox2 += 4
+
+		if ox2 >= ix {
+			break
+		}
+	}
+
+	ix = n2 + n4
+	ox1 = n2 + n4
+	ox2 = n2
+
+	for {
+		ox1 -= 4
+		out[ox1] = out[ix+3]
+		out[ox1+1] = out[ix+2]
+		out[ox1+2] = out[ix+1]
+		out[ox1+3] = out[ix]
+		ix += 4
+
+		if ox1 <= ox2 {
+			break
+		}
+	}
+}
