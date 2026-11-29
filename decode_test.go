@@ -421,7 +421,7 @@ func sameBits(a, b []float32) int {
 }
 
 func TestMDCTKernels(t *testing.T) {
-	if mdctStage == nil && mdctPre == nil {
+	if mdctStage == nil && mdctPre == nil && mdctFwdPre == nil {
 		t.Skip("no kernel")
 	}
 
@@ -433,6 +433,8 @@ func TestMDCTKernels(t *testing.T) {
 		ref.stages = nil
 		ref.pre = [4][]float32{}
 		ref.post = [2][]float32{}
+		ref.fpre = [2][]float32{}
+		ref.fpost = [2][]float32{}
 
 		in := make([]float32, n)
 		for i := range in {
@@ -459,6 +461,15 @@ func TestMDCTKernels(t *testing.T) {
 		w := make([]float32, n)
 		m.forward(in, got[:n/2], w)
 		ref.forward(in, want[:n/2], w)
+
+		if i := sameBits(got[:n/2], want[:n/2]); i >= 0 {
+			t.Fatalf("forward n=%d index %d: %g, want %g", n, i, got[i], want[i])
+		}
+
+		copy(got, in)
+		copy(want, in)
+		m.forward(got, got[:n/2], w)
+		ref.forward(want, want[:n/2], w)
 
 		if i := sameBits(got[:n/2], want[:n/2]); i >= 0 {
 			t.Fatalf("forward n=%d index %d: %g, want %g", n, i, got[i], want[i])

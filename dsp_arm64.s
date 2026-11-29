@@ -159,3 +159,79 @@ couple:
 	SUBS $4, R2
 	BNE  couple
 	RET
+
+// func mdctFwdPreNEON(w2, a, b, t0, t1 *float32, mode, pairs int)
+TEXT ·mdctFwdPreNEON(SB), NOSPLIT, $0-56
+	MOVD w2+0(FP), R0
+	MOVD a+8(FP), R1
+	MOVD b+16(FP), R2
+	MOVD t0+24(FP), R3
+	MOVD t1+32(FP), R4
+	MOVD mode+40(FP), R5
+	MOVD pairs+48(FP), R6
+
+fwdpre:
+	VLD1   (R1), [V0.S4, V1.S4]
+	SUB    $32, R1
+	VUZP1  V1.S4, V0.S4, V0.S4
+	VREV64 V0.S4, V0.S4
+	VEXT   $8, V0.B16, V0.B16, V0.B16
+	VLD2.P 32(R2), [V2.S4, V3.S4]
+	CMP    $1, R5
+	BEQ    fwdsub
+	BGT    fwdneg
+	FADD4(3, 0, 0)
+	B      fwdtw
+
+fwdsub:
+	FSUB4(3, 0, 0)
+	B      fwdtw
+
+fwdneg:
+	FNEG4(0, 0)
+	FSUB4(3, 0, 0)
+
+fwdtw:
+	VLD1.P 16(R3), [V4.S4]
+	VLD1.P 16(R4), [V5.S4]
+	VREV64 V0.S4, V6.S4
+	FMUL4(4, 0, 0)
+	FMUL4(5, 6, 6)
+	FADD4(6, 0, 0)
+	VST1.P [V0.S4], 16(R0)
+	SUBS   $1, R6
+	BNE    fwdpre
+	RET
+
+// func mdctFwdPostNEON(out1, out2, w, te, to *float32, scale float32, n int)
+TEXT ·mdctFwdPostNEON(SB), NOSPLIT, $0-56
+	MOVD  out1+0(FP), R0
+	MOVD  out2+8(FP), R1
+	MOVD  w+16(FP), R2
+	MOVD  te+24(FP), R3
+	MOVD  to+32(FP), R4
+	FMOVS scale+40(FP), F7
+	VDUP  V7.S[0], V7.S4
+	MOVD  n+48(FP), R5
+	MOVD  $-16, R8
+
+fwdpost:
+	VLD2.P 32(R2), [V0.S4, V1.S4]
+	VLD1.P 16(R3), [V2.S4]
+	VLD1.P 16(R4), [V3.S4]
+	FMUL4(2, 0, 5)
+	FMUL4(3, 1, 6)
+	FADD4(6, 5, 5)
+	FMUL4(7, 5, 5)
+	VST1.P [V5.S4], 16(R0)
+	FMUL4(3, 0, 4)
+	FMUL4(2, 1, 6)
+	FSUB4(6, 4, 4)
+	FMUL4(7, 4, 4)
+	VREV64 V4.S4, V4.S4
+	VEXT   $8, V4.B16, V4.B16, V4.B16
+	VST1   [V4.S4], (R1)
+	ADD    R8, R1
+	SUBS   $1, R5
+	BNE    fwdpost
+	RET

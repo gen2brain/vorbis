@@ -204,3 +204,110 @@ couple:
 	SUBQ   $4, CX
 	JNZ    couple
 	RET
+
+#define FWDLOAD \
+	MOVUPS (SI), X0      \
+	MOVUPS 16(SI), X1    \
+	SHUFPS $0x88, X1, X0 \
+	SHUFPS $0x1B, X0, X0 \
+	MOVUPS (DX), X2      \
+	MOVUPS 16(DX), X3    \
+	SHUFPS $0xDD, X3, X2
+
+#define FWDSTORE \
+	MOVAPS X0, X3        \
+	SHUFPS $0xB1, X3, X3 \
+	MOVUPS (R8), X4      \
+	MULPS  X4, X0        \
+	MOVUPS (R9), X5      \
+	MULPS  X5, X3        \
+	ADDPS  X3, X0        \
+	MOVUPS X0, (DI)      \
+	ADDQ   $16, DI       \
+	SUBQ   $32, SI       \
+	ADDQ   $32, DX       \
+	ADDQ   $16, R8       \
+	ADDQ   $16, R9
+
+// func mdctFwdPreSSE(w2, a, b, t0, t1 *float32, mode, pairs int)
+TEXT ·mdctFwdPreSSE(SB), NOSPLIT, $0-56
+	MOVQ w2+0(FP), DI
+	MOVQ a+8(FP), SI
+	MOVQ b+16(FP), DX
+	MOVQ t0+24(FP), R8
+	MOVQ t1+32(FP), R9
+	MOVQ mode+40(FP), AX
+	MOVQ pairs+48(FP), CX
+	CMPQ AX, $1
+	JEQ  fwdsub
+	JGT  fwdneg
+
+fwdadd:
+	FWDLOAD
+	ADDPS X2, X0
+	FWDSTORE
+	DECQ  CX
+	JNZ   fwdadd
+	RET
+
+fwdsub:
+	FWDLOAD
+	SUBPS X2, X0
+	FWDSTORE
+	DECQ  CX
+	JNZ   fwdsub
+	RET
+
+fwdneg:
+	PCMPEQL X15, X15
+	PSLLL   $31, X15
+
+fwdnegloop:
+	FWDLOAD
+	XORPS X15, X0
+	SUBPS X2, X0
+	FWDSTORE
+	DECQ  CX
+	JNZ   fwdnegloop
+	RET
+
+// func mdctFwdPostSSE(out1, out2, w, te, to *float32, scale float32, n int)
+TEXT ·mdctFwdPostSSE(SB), NOSPLIT, $0-56
+	MOVQ   out1+0(FP), DI
+	MOVQ   out2+8(FP), SI
+	MOVQ   w+16(FP), DX
+	MOVQ   te+24(FP), R8
+	MOVQ   to+32(FP), R9
+	MOVSS  scale+40(FP), X7
+	SHUFPS $0x00, X7, X7
+	MOVQ   n+48(FP), CX
+
+fwdpost:
+	MOVUPS (DX), X0
+	MOVUPS 16(DX), X1
+	MOVAPS X0, X2
+	SHUFPS $0x88, X1, X2
+	SHUFPS $0xDD, X1, X0
+	MOVUPS (R8), X3
+	MOVUPS (R9), X4
+	MOVAPS X2, X5
+	MULPS  X3, X5
+	MOVAPS X0, X6
+	MULPS  X4, X6
+	ADDPS  X6, X5
+	MULPS  X7, X5
+	MOVUPS X5, (DI)
+	MULPS  X4, X2
+	MULPS  X3, X0
+	SUBPS  X0, X2
+	MULPS  X7, X2
+	SHUFPS $0x1B, X2, X2
+	MOVUPS X2, (SI)
+	ADDQ   $16, DI
+	SUBQ   $16, SI
+	ADDQ   $32, DX
+	ADDQ   $16, R8
+	ADDQ   $16, R9
+	DECQ   CX
+	JNZ    fwdpost
+	RET

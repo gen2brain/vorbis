@@ -5,6 +5,9 @@ var (
 	mdctPre   func(in, out1, out2 []float32, tw [4][]float32)
 	mdctPost  func(src, out1, out2 []float32, tw [2][]float32)
 
+	mdctFwdPre  func(w2, in []float32, x0, x1, mode int, t0, t1 []float32)
+	mdctFwdPost func(out1, out2, w []float32, tw [2][]float32, scale float32)
+
 	overlapAdd  = overlapAddGo
 	interleave2 = interleave2Go
 	couple      = coupleGo

@@ -12,6 +12,12 @@ func mdctPreSSE(in, out1, out2, y1a, y2a, y1b, y2b *float32, n int)
 func mdctPostSSE(src, out1, out2, a, b *float32, n int)
 
 //go:noescape
+func mdctFwdPreSSE(w2, a, b, t0, t1 *float32, mode, pairs int)
+
+//go:noescape
+func mdctFwdPostSSE(out1, out2, w, te, to *float32, scale float32, n int)
+
+//go:noescape
 func coupleSSE(pm, pa *float32, n int)
 
 //go:noescape
@@ -39,6 +45,22 @@ func dspInit() {
 		src, out2 = src[:2*n], out2[:n]
 		tw = [2][]float32{tw[0][:n], tw[1][:n]}
 		mdctPostSSE(&src[0], &out1[n-4], &out2[0], &tw[0][0], &tw[1][0], n/4)
+	}
+
+	mdctFwdPre = func(w2, in []float32, x0, x1, mode int, t0, t1 []float32) {
+		n := len(w2)
+		pairs := n / 4
+		t0, t1 = t0[:n], t1[:n]
+		a := in[x0-4-8*(pairs-1) : x0+4]
+		b := in[x1-1 : x1-1+8*pairs]
+		mdctFwdPreSSE(&w2[0], &a[len(a)-8], &b[0], &t0[0], &t1[0], mode, pairs)
+	}
+
+	mdctFwdPost = func(out1, out2, w []float32, tw [2][]float32, scale float32) {
+		n := len(out1)
+		out2, w = out2[:n], w[:2*n]
+		te, to := tw[0][:n], tw[1][:n]
+		mdctFwdPostSSE(&out1[0], &out2[n-4], &w[0], &te[0], &to[0], scale, n/4)
 	}
 
 	couple = func(pm, pa []float32) {

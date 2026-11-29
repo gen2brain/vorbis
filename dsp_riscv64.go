@@ -12,6 +12,12 @@ func mdctPreRVV(in, out1, out2, y1a, y2a, y1b, y2b *float32, n int)
 func mdctPostRVV(src, out1, out2, a, b *float32, n int)
 
 //go:noescape
+func mdctFwdPreRVV(w2, a, b, t0, t1 *float32, mode, n int)
+
+//go:noescape
+func mdctFwdPostRVV(out1, out2, w, te, to *float32, scale float32, n int)
+
+//go:noescape
 func coupleRVV(pm, pa *float32, n int)
 
 //go:noescape
@@ -39,6 +45,21 @@ func dspInit() {
 		src, out2 = src[:2*n], out2[:n]
 		tw = [2][]float32{tw[0][:n], tw[1][:n]}
 		mdctPostRVV(&src[0], &out1[n-4], &out2[0], &tw[0][0], &tw[1][0], n/4)
+	}
+
+	mdctFwdPre = func(w2, in []float32, x0, x1, mode int, t0, t1 []float32) {
+		n := len(w2) / 2
+		t0, t1 = t0[:2*n], t1[:2*n]
+		a := in[x0-4*(n-1) : x0+3]
+		b := in[x1 : x1+4*(n-1)+3]
+		mdctFwdPreRVV(&w2[0], &a[len(a)-3], &b[0], &t0[0], &t1[0], mode, n)
+	}
+
+	mdctFwdPost = func(out1, out2, w []float32, tw [2][]float32, scale float32) {
+		n := len(out1)
+		out2, w = out2[:n], w[:2*n]
+		te, to := tw[0][:n], tw[1][:n]
+		mdctFwdPostRVV(&out1[0], &out2[n-1], &w[0], &te[0], &to[0], scale, n)
 	}
 
 	couple = func(pm, pa []float32) {
