@@ -38,9 +38,18 @@ type lsfitAcc struct {
 }
 
 func dBquant(x float32) int {
-	i := cInt(float64(float32(x*7.3142857) + 1023.5))
+	v := float32(x*7.3142857) + 1023.5
 
-	return min(max(i, 0), 1023)
+	switch {
+	case v >= 2147483648:
+		return 0
+	case v >= 1024:
+		return 1023
+	case v >= 0:
+		return int(v)
+	}
+
+	return 0
 }
 
 func (f *floorEnc) accumulateFit(flr, mdct []float32, x0, x1 int, a *lsfitAcc, n int) int {

@@ -1,5 +1,7 @@
 package vorbis
 
+import "encoding/binary"
+
 type bitReader struct {
 	b   []byte
 	pos int
@@ -18,9 +20,8 @@ func (r *bitReader) peek(n int) uint64 {
 	i := r.pos >> 3
 	var v uint64
 
-	if i+5 <= len(r.b) {
-		v = uint64(r.b[i]) | uint64(r.b[i+1])<<8 | uint64(r.b[i+2])<<16 | uint64(r.b[i+3])<<24 |
-			uint64(r.b[i+4])<<32
+	if i+8 <= len(r.b) {
+		v = binary.LittleEndian.Uint64(r.b[i:])
 	} else {
 		for k := 0; k < 5 && i+k < len(r.b); k++ {
 			v |= uint64(r.b[i+k]) << (8 * k)

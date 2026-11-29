@@ -383,26 +383,17 @@ func newDecodeBook(s *staticBook) (*codebook, bool) {
 		return nil, false
 	}
 
-	order := make([]int, n)
+	keys := make([]uint64, n)
 	for i := range codes {
 		codes[i] = bits.Reverse32(codes[i])
-		order[i] = i
+		keys[i] = uint64(codes[i])<<32 | uint64(i)
 	}
 
-	slices.SortFunc(order, func(a, b int) int {
-		switch {
-		case codes[a] < codes[b]:
-			return -1
-		case codes[a] > codes[b]:
-			return 1
-		}
-
-		return 0
-	})
+	slices.Sort(keys)
 
 	sortindex := make([]int, n)
-	for i, p := range order {
-		sortindex[p] = i
+	for i, k := range keys {
+		sortindex[uint32(k)] = i
 	}
 
 	c.codelist = make([]uint32, n)
@@ -606,9 +597,55 @@ func (c *codebook) decodevvAdd(a [][]float32, offset, ch int, r *bitReader, n in
 	}
 
 	m := (offset + n) / ch
+	dim := c.dim
+
+	switch {
+	case ch == 2 && dim%2 == 0:
+		a0, a1 := a[0][:m], a[1][:m]
+
+		for i := offset / 2; i < m; {
+			e := c.decodePacked(r)
+			if e == -1 {
+				return false
+			}
+
+			t := c.valuelist[e*dim : e*dim+dim]
+
+			for j := 0; j < dim && i < m; j += 2 {
+				a0[i] += t[j]
+				a1[i] += t[j+1]
+				i++
+			}
+		}
+
+		return true
+	case ch == 1:
+		a0 := a[0][:m]
+
+		for i := offset; i < m; {
+			e := c.decodePacked(r)
+			if e == -1 {
+				return false
+			}
+
+			t := c.valuelist[e*dim : e*dim+dim]
+
+			for j := 0; j < dim && i < m; j++ {
+				a0[i] += t[j]
+				i++
+			}
+		}
+
+		return true
+	}
+
+	return c.decodevvAddFrom(a, offset/ch, ch, r, m)
+}
+
+func (c *codebook) decodevvAddFrom(a [][]float32, i, ch int, r *bitReader, m int) bool {
 	chptr := 0
 
-	for i := offset / ch; i < m; {
+	for i < m {
 		e := c.decodePacked(r)
 		if e == -1 {
 			return false

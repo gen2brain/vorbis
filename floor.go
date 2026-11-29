@@ -41,9 +41,12 @@ func renderLine(n, x0, x1, y0, y1 int, d []float32) {
 	ady -= abs(base * adx)
 	n = min(n, x1)
 
-	if x < n {
-		d[x] *= floor1FromDB[y]
+	if x >= n {
+		return
 	}
+
+	d = d[:n]
+	d[x] *= floor1FromDB[uint8(y)]
 
 	for x++; x < n; x++ {
 		err += ady
@@ -54,7 +57,7 @@ func renderLine(n, x0, x1, y0, y1 int, d []float32) {
 			y += base
 		}
 
-		d[x] *= floor1FromDB[y]
+		d[x] *= floor1FromDB[uint8(y)]
 	}
 }
 
@@ -148,8 +151,11 @@ func (f *floor1Info) inverse2(fit []int, n int, out []float32) {
 		lx, ly = hx, hy
 	}
 
-	for j := hx; j < n; j++ {
-		out[j] *= floor1FromDB[ly]
+	if hx < n {
+		v := floor1FromDB[ly]
+		for j := range out[hx:n] {
+			out[hx+j] *= v
+		}
 	}
 }
 

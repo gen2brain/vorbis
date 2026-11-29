@@ -481,9 +481,8 @@ func (p *psyLook) seedLoop(f, flr, seed []float32, specmax float32) {
 	}
 }
 
-func seedChase(seeds []float32, linesper, n int) {
-	posstack := make([]int, n)
-	ampstack := make([]float32, n)
+func seedChase(seeds []float32, linesper, n int, posstack []int, ampstack []float32) {
+	posstack, ampstack = posstack[:n], ampstack[:n]
 	stack, pos := 0, 0
 
 	for i := 0; i < n; i++ {
@@ -534,12 +533,12 @@ func seedChase(seeds []float32, linesper, n int) {
 	}
 }
 
-func (p *psyLook) maxSeeds(seed, flr []float32) {
+func (p *psyLook) maxSeeds(seed, flr []float32, s *psyScratch) {
 	n := p.totalOctaveLines
 	linesper := p.eighthOctaveLines
 	linpos := 0
 
-	seedChase(seed, linesper, n)
+	seedChase(seed, linesper, n, s.posstack, s.ampstack)
 
 	pos := p.octave[0] - p.firstoc - (linesper >> 1)
 
@@ -739,6 +738,8 @@ type psyScratch struct {
 	n, x, xx, y, xy []float32
 	work            []float32
 	seed            []float32
+	posstack        []int
+	ampstack        []float32
 	temp, inmod     [256]float32
 }
 
@@ -746,6 +747,7 @@ func newPsyScratch(n, octaves int) *psyScratch {
 	return &psyScratch{
 		n: make([]float32, n), x: make([]float32, n), xx: make([]float32, n), y: make([]float32, n), xy: make([]float32, n),
 		work: make([]float32, n), seed: make([]float32, octaves),
+		posstack: make([]int, octaves), ampstack: make([]float32, octaves),
 	}
 }
 
@@ -1028,7 +1030,7 @@ func (p *psyLook) tonemask(logfft, logmask []float32, globalSpecmax, localSpecma
 	}
 
 	p.seedLoop(logfft, logmask, seed, globalSpecmax)
-	p.maxSeeds(seed, logmask)
+	p.maxSeeds(seed, logmask, s)
 }
 
 type mod3 struct {
@@ -1431,7 +1433,7 @@ func flagLossless(limit int, prepoint, postpoint, prepointR, postpointR float32,
 		}
 
 		switch {
-		case r >= point1:
+		case !(r < point1):
 			flag[j] = 1
 		case r < point2:
 			flag[j] = 0
@@ -1444,28 +1446,31 @@ func flagLossless(limit int, prepoint, postpoint, prepointR, postpointR float32,
 }
 
 func losslessCoupling(mag, ang *int) {
-	a, b := *mag, *ang
+	a, b := int32(*mag), int32(*ang)
+	m, g := a, b
 
-	if abs(a) > abs(b) {
+	if iabs(a) > iabs(b) {
 		if a > 0 {
-			*ang = a - b
+			g = a - b
 		} else {
-			*ang = b - a
+			g = b - a
 		}
 	} else {
 		if b > 0 {
-			*ang = a - b
+			g = a - b
 		} else {
-			*ang = b - a
+			g = b - a
 		}
 
-		*mag = b
+		m = b
 	}
 
-	if *ang >= abs(*mag)*2 {
-		*ang = -*ang
-		*mag = -*mag
+	if g >= iabs(m)*2 {
+		g = -g
+		m = -m
 	}
+
+	*mag, *ang = int(m), int(g)
 }
 
 func losslessCouplingf(mag, ang *float32) {

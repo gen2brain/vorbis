@@ -14,6 +14,9 @@ type mdct struct {
 	trig   []float32
 	bitrev []int
 	scale  float32
+	stages [][2][]float32
+	pre    [4][]float32
+	post   [2][]float32
 }
 
 func newMDCT(n int) *mdct {
@@ -51,7 +54,71 @@ func newMDCT(n int) *mdct {
 
 	m.scale = float32(4) / float32(n)
 
+	if mdctStage != nil {
+		points := n >> 1
+		m.stages = append(m.stages, stageTwiddles(t, points, 4))
+
+		for i := 1; i < m.log2n-6; i++ {
+			m.stages = append(m.stages, stageTwiddles(t, points>>i, 4<<i))
+		}
+	}
+
+	if mdctPre != nil {
+		m.prePostTwiddles()
+	}
+
 	return m
+}
+
+func (m *mdct) prePostTwiddles() {
+	n := m.n
+	n2 := n >> 1
+	t := m.trig
+	chunks := n2 / 8
+
+	for i := range m.pre {
+		m.pre[i] = make([]float32, chunks*4)
+	}
+
+	for i := range m.post {
+		m.post[i] = make([]float32, chunks*4)
+	}
+
+	for u := range chunks {
+		o := u * 4
+		a := t[n2-4-4*u:]
+		copy(m.pre[0][o:], []float32{-a[3], a[3], -a[1], a[1]})
+		copy(m.pre[1][o:], []float32{-a[2], -a[2], -a[0], -a[0]})
+
+		b := t[4*u:]
+		copy(m.pre[2][o:], []float32{b[3], b[2], b[1], b[0]})
+		copy(m.pre[3][o:], []float32{b[2], -b[3], b[0], -b[1]})
+
+		c := t[n2+8*u:]
+		for j := range 4 {
+			m.post[0][o+j] = c[2*j+1]
+			m.post[1][o+j] = c[2*j]
+		}
+	}
+}
+
+func stageTwiddles(trig []float32, points, trigint int) [2][]float32 {
+	iters := points / 16
+	t0 := make([]float32, iters*8)
+	t1 := make([]float32, iters*8)
+
+	for u := range iters {
+		ti := (iters - 1 - u) * 4 * trigint
+
+		for p := range 4 {
+			k := ti + (3-p)*trigint
+			o := u*8 + p*2
+			t0[o], t0[o+1] = trig[k], trig[k]
+			t1[o], t1[o+1] = trig[k+1], -trig[k+1]
+		}
+	}
+
+	return [2][]float32{t0, t1}
 }
 
 func butterfly8(x []float32) {
@@ -228,7 +295,11 @@ func (m *mdct) butterflies(x []float32, points int) {
 	stages := m.log2n - 5
 
 	if stages--; stages > 0 {
-		butterflyFirst(m.trig, x, points)
+		if m.stages != nil {
+			mdctStage(x[points>>1:points], x[:points>>1], m.stages[0][0], m.stages[0][1])
+		} else {
+			butterflyFirst(m.trig, x, points)
+		}
 	}
 
 	for i := 1; ; i++ {
@@ -236,8 +307,15 @@ func (m *mdct) butterflies(x []float32, points int) {
 			break
 		}
 
+		p := points >> i
+
 		for j := 0; j < 1<<i; j++ {
-			butterflyGeneric(m.trig, x[(points>>i)*j:], points>>i, 4<<i)
+			if m.stages != nil {
+				b := x[p*j:]
+				mdctStage(b[p>>1:p], b[:p>>1], m.stages[i][0], m.stages[i][1])
+			} else {
+				butterflyGeneric(m.trig, x[p*j:], p, 4<<i)
+			}
 		}
 	}
 
@@ -301,6 +379,29 @@ func (m *mdct) backward(in, out []float32) {
 	n := m.n
 	n2 := n >> 1
 	n4 := n >> 2
+
+	if m.pre[0] != nil {
+		mdctPre(in[:n2], out[n2:n2+n4], out[n2+n4:n], m.pre)
+	} else {
+		m.backwardPre(in, out)
+	}
+
+	m.butterflies(out[n2:], n2)
+	m.bitreverse(out)
+
+	if m.post[0] != nil {
+		mdctPost(out[:n2], out[n2:n2+n4], out[n2+n4:n], m.post)
+	} else {
+		m.backwardPost(out)
+	}
+
+	m.backwardTail(out)
+}
+
+func (m *mdct) backwardPre(in, out []float32) {
+	n := m.n
+	n2 := n >> 1
+	n4 := n >> 2
 	t := m.trig
 
 	ix := n2 - 7
@@ -339,13 +440,18 @@ func (m *mdct) backward(in, out []float32) {
 		}
 	}
 
-	m.butterflies(out[n2:], n2)
-	m.bitreverse(out)
+}
+
+func (m *mdct) backwardPost(out []float32) {
+	n := m.n
+	n2 := n >> 1
+	n4 := n >> 2
+	t := m.trig
 
 	ox1 := n2 + n4
 	ox2 := n2 + n4
-	ix = 0
-	ti = n2
+	ix := 0
+	ti := n2
 
 	for {
 		ox1 -= 4
@@ -370,10 +476,16 @@ func (m *mdct) backward(in, out []float32) {
 			break
 		}
 	}
+}
 
-	ix = n2 + n4
-	ox1 = n4
-	ox2 = ox1
+func (m *mdct) backwardTail(out []float32) {
+	n := m.n
+	n2 := n >> 1
+	n4 := n >> 2
+
+	ix := n2 + n4
+	ox1 := n4
+	ox2 := ox1
 
 	for {
 		ox1 -= 4

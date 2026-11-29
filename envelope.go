@@ -184,26 +184,50 @@ func (e *envelope) amp(gi *psyGlobal, data []float32, filters []veFilter) int {
 
 		f := &filters[j]
 		this := f.ampptr
-		ampLen := len(f.ampbuf)
-		premax, premin := float32(-99999), float32(99999)
+		buf := f.ampbuf
+		ampLen := len(buf)
 
 		p := this - 1
 		if p < 0 {
 			p += ampLen
 		}
 
-		postmax := cmax(acc, f.ampbuf[p])
-		postmin := cmin(acc, f.ampbuf[p])
+		postmax := max(acc, buf[p])
+		postmin := min(acc, buf[p])
 
-		for i := 0; i < stretch; i++ {
+		max0, max1 := float32(-99999), float32(-99999)
+		min0, min1 := float32(99999), float32(99999)
+
+		i := 0
+		for ; i+1 < stretch; i += 2 {
 			p--
 			if p < 0 {
 				p += ampLen
 			}
 
-			premax = cmax(premax, f.ampbuf[p])
-			premin = cmin(premin, f.ampbuf[p])
+			a := buf[p]
+
+			p--
+			if p < 0 {
+				p += ampLen
+			}
+
+			b := buf[p]
+
+			max0, min0 = max(max0, a), min(min0, a)
+			max1, min1 = max(max1, b), min(min1, b)
 		}
+
+		if i < stretch {
+			p--
+			if p < 0 {
+				p += ampLen
+			}
+
+			max0, min0 = max(max0, buf[p]), min(min0, buf[p])
+		}
+
+		premax, premin := max(max0, max1), min(min0, min1)
 
 		valmin := postmin - premin
 		valmax := postmax - premax

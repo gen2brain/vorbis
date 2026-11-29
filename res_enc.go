@@ -31,24 +31,32 @@ func newResEnc(r *encResidue, books []*encBook) *resEnc {
 	return e
 }
 
+func iabs(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+
+	return v
+}
+
 func (b *encBook) besterror(a []int) int {
 	dim := b.s.dim
-	minval := b.minval
-	del := b.delta
-	qv := b.quantvals
+	minval := int32(b.minval)
+	del := int32(b.delta)
+	qv := int32(b.quantvals)
 	ze := qv >> 1
-	index := 0
+	index := int32(0)
 
-	var p [8]int
+	var p [8]int32
 
 	for i, o := 0, dim; i < dim; i++ {
 		o--
 
-		var v int
+		var v int32
 		if del != 1 {
-			v = (a[o] - minval + (del >> 1)) / del
+			v = (int32(a[o]) - minval + (del >> 1)) / del
 		} else {
-			v = a[o] - minval
+			v = int32(a[o]) - minval
 		}
 
 		m := (v - ze) << 1
@@ -56,28 +64,35 @@ func (b *encBook) besterror(a []int) int {
 			m = ((ze - v) << 1) - 1
 		}
 
-		index = index*qv + min(max(m, 0), qv-1)
+		switch {
+		case m < 0:
+			m = 0
+		case m >= qv:
+			m = qv - 1
+		}
+
+		index = index*qv + m
 		p[o] = v*del + minval
 	}
 
 	if b.s.lengths[index] <= 0 {
-		var e [8]int
+		var e [8]int32
 
-		best := -1
-		maxval := b.minval + b.delta*(b.quantvals-1)
+		best := int32(-1)
+		maxval := minval + del*(qv-1)
 
 		for i := 0; i < b.s.entries; i++ {
 			if b.s.lengths[i] > 0 {
-				this := 0
+				this := int32(0)
 				for j := 0; j < dim; j++ {
-					v := e[j] - a[j]
+					v := e[j] - int32(a[j])
 					this += v * v
 				}
 
 				if best == -1 || this < best {
 					p = e
 					best = this
-					index = i
+					index = int32(i)
 				}
 			}
 
@@ -88,7 +103,7 @@ func (b *encBook) besterror(a []int) int {
 			}
 
 			if e[j] >= 0 {
-				e[j] += b.delta
+				e[j] += del
 			}
 
 			e[j] = -e[j]
@@ -97,17 +112,18 @@ func (b *encBook) besterror(a []int) int {
 
 	if index > -1 {
 		for i := 0; i < dim; i++ {
-			a[i] -= p[i]
+			a[i] = int(int32(a[i]) - p[i])
 		}
 	}
 
-	return index
+	return int(index)
 }
 
 func (b *encBook) encodePart(w *bitWriter, vec []int, n int) {
 	dim := b.s.dim
+	step := n / dim
 
-	for i := 0; i < n/dim; i++ {
+	for i := range step {
 		b.encode(b.besterror(vec[i*dim:]), w)
 	}
 }
@@ -128,10 +144,10 @@ func (e *resEnc) class01(in [][]int) [][]int {
 		offset := i*spp + r.begin
 
 		for j := range in {
-			mx, ent := 0, 0
+			mx, ent := int32(0), int32(0)
 
 			for k := 0; k < spp; k++ {
-				v := abs(in[j][offset+k])
+				v := iabs(int32(in[j][offset+k]))
 				if v > mx {
 					mx = v
 				}
@@ -139,11 +155,11 @@ func (e *resEnc) class01(in [][]int) [][]int {
 				ent += v
 			}
 
-			ent = cInt(float64(float32(ent) * scale))
+			ent = int32(cInt(float64(float32(ent) * scale)))
 
 			k := 0
 			for ; k < r.partitions-1; k++ {
-				if mx <= r.classmetric1[k] && (r.classmetric2[k] < 0 || ent < r.classmetric2[k]) {
+				if int(mx) <= r.classmetric1[k] && (r.classmetric2[k] < 0 || int(ent) < r.classmetric2[k]) {
 					break
 				}
 			}
@@ -166,15 +182,15 @@ func (e *resEnc) class2(in [][]int) [][]int {
 	l := r.begin / ch
 
 	for i := 0; i < partvals; i++ {
-		magmax, angmax := 0, 0
+		magmax, angmax := int32(0), int32(0)
 
 		for j := 0; j < spp; j += ch {
-			if v := abs(in[0][l]); v > magmax {
+			if v := iabs(int32(in[0][l])); v > magmax {
 				magmax = v
 			}
 
 			for k := 1; k < ch; k++ {
-				if v := abs(in[k][l]); v > angmax {
+				if v := iabs(int32(in[k][l])); v > angmax {
 					angmax = v
 				}
 			}
@@ -184,7 +200,7 @@ func (e *resEnc) class2(in [][]int) [][]int {
 
 		j := 0
 		for ; j < r.partitions-1; j++ {
-			if magmax <= r.classmetric1[j] && angmax <= r.classmetric2[j] {
+			if int(magmax) <= r.classmetric1[j] && int(angmax) <= r.classmetric2[j] {
 				break
 			}
 		}

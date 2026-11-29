@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -406,4 +408,133 @@ func FuzzDecode(f *testing.F) {
 			}
 		}
 	})
+}
+
+func sameBits(a, b []float32) int {
+	for i := range a {
+		if math.Float32bits(a[i]) != math.Float32bits(b[i]) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+func TestMDCTKernels(t *testing.T) {
+	if mdctStage == nil && mdctPre == nil {
+		t.Skip("no kernel")
+	}
+
+	rng := rand.New(rand.NewPCG(1, 2))
+
+	for n := 64; n <= 8192; n <<= 1 {
+		m := newMDCT(n)
+		ref := *m
+		ref.stages = nil
+		ref.pre = [4][]float32{}
+		ref.post = [2][]float32{}
+
+		in := make([]float32, n)
+		for i := range in {
+			switch rng.IntN(4) {
+			case 0:
+				in[i] = 0
+			case 1:
+				in[i] = float32(math.Copysign(0, -1))
+			default:
+				in[i] = float32(rng.NormFloat64() * 1000)
+			}
+		}
+
+		got, want := make([]float32, n), make([]float32, n)
+		copy(got, in)
+		copy(want, in)
+		m.backward(got, got)
+		ref.backward(want, want)
+
+		if i := sameBits(got, want); i >= 0 {
+			t.Fatalf("backward n=%d index %d: %g, want %g", n, i, got[i], want[i])
+		}
+
+		w := make([]float32, n)
+		m.forward(in, got[:n/2], w)
+		ref.forward(in, want[:n/2], w)
+
+		if i := sameBits(got[:n/2], want[:n/2]); i >= 0 {
+			t.Fatalf("forward n=%d index %d: %g, want %g", n, i, got[i], want[i])
+		}
+	}
+}
+
+func TestOverlapKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+
+	for wi, w := range windows {
+		n := len(w)
+		pcm := make([]float32, n)
+		p := make([]float32, n)
+
+		for i := range pcm {
+			pcm[i], p[i] = float32(rng.NormFloat64()), float32(rng.NormFloat64())
+		}
+
+		got, want := slices.Clone(pcm), slices.Clone(pcm)
+		overlapAdd(got, p, w, windowsRev[wi])
+		overlapAddGo(want, p, w, windowsRev[wi])
+
+		if i := sameBits(got, want); i >= 0 {
+			t.Fatalf("n=%d index %d: %g, want %g", n, i, got[i], want[i])
+		}
+	}
+}
+
+func TestInterleaveKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+
+	for n := 0; n <= 70; n++ {
+		a, b := make([]float32, n), make([]float32, n)
+		for i := range a {
+			a[i], b[i] = rng.Float32(), rng.Float32()
+		}
+
+		got, want := make([]float32, 2*n+1), make([]float32, 2*n+1)
+		got[2*n], want[2*n] = 7, 7
+		interleave2(got, a, b)
+		interleave2Go(want, a, b)
+
+		if i := sameBits(got, want); i >= 0 {
+			t.Fatalf("n=%d index %d: %g, want %g", n, i, got[i], want[i])
+		}
+	}
+}
+
+func TestCoupleKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	special := []float32{0, float32(math.Copysign(0, -1)), float32(math.NaN()), float32(math.Inf(1)), float32(math.Inf(-1)), 1, -1}
+
+	for n := 0; n <= 67; n++ {
+		pm, pa := make([]float32, n), make([]float32, n)
+		for i := range pm {
+			pm[i], pa[i] = float32(rng.NormFloat64()), float32(rng.NormFloat64())
+			if rng.IntN(3) == 0 {
+				pm[i] = special[rng.IntN(len(special))]
+			}
+
+			if rng.IntN(3) == 0 {
+				pa[i] = special[rng.IntN(len(special))]
+			}
+		}
+
+		gm, ga := slices.Clone(pm), slices.Clone(pa)
+		couple(gm, ga)
+		coupleGo(pm, pa)
+
+		if i := sameBits(gm, pm); i >= 0 {
+			t.Fatalf("n=%d mag %d: %g, want %g", n, i, gm[i], pm[i])
+		}
+
+		if i := sameBits(ga, pa); i >= 0 {
+			t.Fatalf("n=%d ang %d: %g, want %g", n, i, ga[i], pa[i])
+		}
+	}
 }

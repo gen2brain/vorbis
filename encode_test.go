@@ -293,9 +293,12 @@ const (
 	sigImpulse
 	sigTiny
 	sigDC
+	sigNaN
+	sigInf
+	sigHuge
 )
 
-var kindNames = []string{"music", "silence", "noise", "clip", "impulse", "tiny", "dc"}
+var kindNames = []string{"music", "silence", "noise", "clip", "impulse", "tiny", "dc", "nan", "inf", "huge"}
 
 func makeSignal(kind testKind, rate, ch, frames int) []float32 {
 	pcm := testSignal(rate, ch, frames)
@@ -322,6 +325,18 @@ func makeSignal(kind testKind, rate, ch, frames int) []float32 {
 			pcm[i] *= 1e-5
 		case sigDC:
 			pcm[i] = .5 + float32(pcm[i]*.01)
+		case sigNaN:
+			if seed%5000 == 0 {
+				pcm[i] = float32(math.NaN())
+			}
+		case sigInf:
+			if seed%7000 == 0 {
+				pcm[i] = float32(math.Inf(int(seed>>31)*2 - 1))
+			}
+		case sigHuge:
+			if seed%3000 == 0 {
+				pcm[i] = 1e30
+			}
 		}
 	}
 

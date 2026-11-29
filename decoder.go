@@ -127,10 +127,17 @@ func (d *Decoder) appendPCM(dst []float32) []float32 {
 
 	dst = slices.Grow(dst, n*ch)[:at+n*ch]
 
-	for c, p := range d.pcm {
-		out := dst[at+c:]
-		for i, v := range p[d.returned:d.current] {
-			out[i*ch] = v
+	switch ch {
+	case 1:
+		copy(dst[at:], d.pcm[0][d.returned:d.current])
+	case 2:
+		interleave2(dst[at:], d.pcm[0][d.returned:d.current], d.pcm[1][d.returned:d.current])
+	default:
+		for c, p := range d.pcm {
+			out := dst[at+c:]
+			for i, v := range p[d.returned:d.current] {
+				out[i*ch] = v
+			}
 		}
 	}
 
@@ -222,23 +229,7 @@ func (d *Decoder) inverse(mp *mapping, w, n int) {
 		pm := d.block[mp.couplingMag[i]]
 		pa := d.block[mp.couplingAng[i]]
 
-		for j := 0; j < n/2; j++ {
-			mag, ang := pm[j], pa[j]
-
-			if mag > 0 {
-				if ang > 0 {
-					pm[j], pa[j] = mag, mag-ang
-				} else {
-					pa[j], pm[j] = mag, mag+ang
-				}
-			} else {
-				if ang > 0 {
-					pm[j], pa[j] = mag, mag+ang
-				} else {
-					pa[j], pm[j] = mag, mag-ang
-				}
-			}
-		}
+		couple(pm[:n/2], pa[:n/2])
 	}
 
 	for i := range ch {
@@ -427,39 +418,18 @@ func (d *Decoder) blockin(w int, granule, sequence int64, eos bool) {
 
 		switch {
 		case d.lW != 0 && w != 0:
-			win := windows[d.win[1]]
-			pcm := pcm[prevCenter:]
-
-			for i := range n1 {
-				pcm[i] = float32(pcm[i]*win[n1-i-1]) + float32(p[i]*win[i])
-			}
+			overlapAdd(pcm[prevCenter:prevCenter+n1], p, windows[d.win[1]], windowsRev[d.win[1]])
 		case d.lW != 0:
-			win := windows[d.win[0]]
 			pcm := pcm[prevCenter+n1/2-n0/2:]
-
-			for i := range n0 {
-				pcm[i] = float32(pcm[i]*win[n0-i-1]) + float32(p[i]*win[i])
-			}
+			overlapAdd(pcm[:n0], p, windows[d.win[0]], windowsRev[d.win[0]])
 		case w != 0:
-			win := windows[d.win[0]]
 			pcm := pcm[prevCenter:]
 			p := p[n1/2-n0/2:]
 
-			i := 0
-			for ; i < n0; i++ {
-				pcm[i] = float32(pcm[i]*win[n0-i-1]) + float32(p[i]*win[i])
-			}
-
-			for ; i < n1/2+n0/2; i++ {
-				pcm[i] = p[i]
-			}
+			overlapAdd(pcm[:n0], p, windows[d.win[0]], windowsRev[d.win[0]])
+			copy(pcm[n0:n1/2+n0/2], p[n0:n1/2+n0/2])
 		default:
-			win := windows[d.win[0]]
-			pcm := pcm[prevCenter:]
-
-			for i := range n0 {
-				pcm[i] = float32(pcm[i]*win[n0-i-1]) + float32(p[i]*win[i])
-			}
+			overlapAdd(pcm[prevCenter:prevCenter+n0], p, windows[d.win[0]], windowsRev[d.win[0]])
 		}
 
 		copy(pcm[thisCenter:thisCenter+n], p[n:n+n])

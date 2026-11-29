@@ -29,11 +29,14 @@ jobs:
       run: go vet ./...
     - name: Test
       run: go test ./...
+    - name: Test noasm
+      run: go test -tags noasm ./...
     - name: Vet arm64, riscv64 and 386
       if: matrix.os == 'ubuntu-latest'
       run: |
         GOARCH=arm64 go vet ./...
         GOARCH=riscv64 go vet ./...
+        if [ "${{ matrix.go-version }}" != "1.24.x" ]; then GOARCH=riscv64 GORISCV64=rva23u64 go vet ./...; fi
         GOARCH=386 go vet ./...
     - name: Test 386
       if: matrix.os == 'ubuntu-latest'
@@ -44,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [FuzzHeaders, FuzzDecode, FuzzReader]
+        target: [FuzzHeaders, FuzzDecode, FuzzReader, FuzzEncode]
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
